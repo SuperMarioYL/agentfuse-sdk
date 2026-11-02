@@ -7,6 +7,58 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-11-03
+
+Four reproduced fixes: two silent bypasses on the enforcement path (one reachable
+with correct configuration) and two release-surface drifts. No new features and no
+API removals; pinned by `tests/test_v010_fixes.py`, `tests/test_version.py` and
+`tests/test_changelog.py`.
+
+### Fixed
+
+- **`@fuse` / `@fused` keeps the task budget bound for generator and
+  async-generator functions** (`agentfuse.fuse`). The v0.5.0 fix made the
+  decorator await a coroutine *inside* the task scope, but the dispatch only
+  special-cased `inspect.iscoroutinefunction`: a generator function fell through
+  to the sync path, whose `with task(...): return func(...)` returned the
+  generator object and exited the scope before the body ever started. By the time
+  the caller iterated, the `ContextVar` had been reset, so `current_budget()` was
+  `None` inside the decorated body and every wrapped call took the ungated
+  pass-through — a streaming agent written as `@fuse(...)` spent with no ceiling
+  at all. Reproduced on v0.9.0: both a decorated sync generator and a decorated
+  async generator printed `current_budget() = None` and still yielded their
+  chunks. Generator functions now get a wrapper that creates one `Budget` per
+  invocation and binds it around each `next()` / `__anext__()` step, so the body
+  is gated while the binding is restored before each chunk reaches the caller
+  (no leak between yields). Plain-function and coroutine behaviour is unchanged.
+- **A mistyped `on_unpriced` policy now raises instead of failing open**
+  (`agentfuse.budget`, `agentfuse.pricing`). `estimate_call` implemented the
+  policy as two equality checks plus an implicit catch-all, so any unrecognised
+  value — `'fallbak'`, an empty string, `'BLOCK'` — selected the `warn-pass`
+  pass-through: a $0.00 pre-call estimate for an unpriced model, a gate that can
+  never block on USD, and only a warning log as evidence. Reproduced on v0.9.0
+  through the real wrapper (20 calls under `Fuse(max_spend_usd=0.05)`): the
+  correct default `'block'` tripped on call 1 with `UnpricedModelError`, while
+  `'fallbak'` sent all 20 calls, left `spent_usd` at `$0.000000` and never
+  tripped. The allowed set now has one authoritative definition
+  (`ON_UNPRICED_POLICIES` / `validate_on_unpriced`) next to the `Budget`
+  constructor; `Budget.__init__` rejects a bad policy at configuration time
+  (covering `task`, `Fuse`, `fuse` and direct use) and `estimate_call` validates
+  on entry, so the old catch-all is gone.
+- **Both README locales announce the current release again**
+  (`README.md`, `README.en.md`). The v0.9.0 tag shipped with a `v0.8.0` release
+  note in both locales (the line was added by an ancestor commit and never
+  updated), and nothing guarded the README or `web/site.json`. Both paragraphs
+  now describe v0.10.0, and `tests/test_version.py` gains durable guards: the
+  newest `vX.Y.Z` mentioned in each README must equal the package version, and
+  `web/site.json`'s `content_version` must be `v<package version>`.
+- **`agentfuse status` reports the ceiling the demo actually uses**
+  (`agentfuse.cli`). It printed `default ceiling : $5.00 per task (used by
+  \`agentfuse demo\` and the docs)` while `agentfuse demo` halts at `$0.50`
+  (`DEMO_DEFAULT_CEILING_USD` now feeds both the option default and the status
+  line). The unreferenced `$5.00` claim is gone; the status output says
+  `demo ceiling : $0.50 per task (override with \`agentfuse demo --ceiling\`)`.
+
 ## [0.9.0] - 2026-09-24
 
 Three reproduced correctness fixes that finish the job v0.8.0 started: every
@@ -365,7 +417,8 @@ the money is never spent.
   `spent` / `ceiling` / `would_spend` fields.
 - 30 tests (`test_budget` ×16, `test_fuse` ×14); CI on Python 3.11 / 3.12.
 
-[Unreleased]: https://github.com/SuperMarioYL/agentfuse-sdk/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/SuperMarioYL/agentfuse-sdk/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/SuperMarioYL/agentfuse-sdk/releases/tag/v0.10.0
 [0.9.0]: https://github.com/SuperMarioYL/agentfuse-sdk/releases/tag/v0.9.0
 [0.8.0]: https://github.com/SuperMarioYL/agentfuse-sdk/releases/tag/v0.8.0
 [0.7.0]: https://github.com/SuperMarioYL/agentfuse-sdk/releases/tag/v0.7.0

@@ -4,7 +4,7 @@ Minimal and honest about what persists. Per the MVP plan, a persistent spend
 store is explicitly out of scope for v0.1 — AgentFuse is an in-process library,
 the ledger lives and dies with the agent process. So:
 
-* ``agentfuse status`` reports the configured default ceiling and is upfront that
+* ``agentfuse status`` reports the demo's default ceiling and is upfront that
   there is no cross-process active task to read (the live ledger only exists
   inside a running ``with Fuse(...)`` scope).
 * ``agentfuse demo`` runs the bundled offline ``runaway_agent`` example so you
@@ -18,9 +18,11 @@ import click
 
 from agentfuse import __version__
 
-# The default per-task ceiling the demo and docs use. Not persisted anywhere —
-# v0.1 has no spend store (out of scope); this is just the documented default.
-DEFAULT_CEILING_USD = 5.00
+# The per-task ceiling `agentfuse demo` uses unless --ceiling overrides it. It is
+# not persisted anywhere (v0.1 has no spend store — out of scope) and it is the one
+# authoritative value for the demo default: the demo option and the status summary
+# both derive from it.
+DEMO_DEFAULT_CEILING_USD = 0.50
 
 
 @click.group(invoke_without_command=True)
@@ -59,8 +61,8 @@ def status(log_path: str | None) -> None:
     click.echo("=" * 40)
     click.echo("active task : none")
     click.echo(
-        f"default ceiling : ${DEFAULT_CEILING_USD:.2f} per task "
-        "(used by `agentfuse demo` and the docs)"
+        f"demo ceiling : ${DEMO_DEFAULT_CEILING_USD:.2f} per task "
+        "(override with `agentfuse demo --ceiling`)"
     )
     click.echo("")
     click.echo(
@@ -112,7 +114,7 @@ def _status_from_log(log_path: str) -> None:
     "--ceiling",
     "ceiling_usd",
     type=float,
-    default=0.50,
+    default=DEMO_DEFAULT_CEILING_USD,
     show_default=True,
     help="Per-task USD ceiling for the demo run.",
 )

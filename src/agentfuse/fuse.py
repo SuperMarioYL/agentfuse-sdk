@@ -386,6 +386,12 @@ def fuse(
     a fail-soft callback invoked with the :class:`BudgetExceeded` right before the
     over-budget call is blocked. The decorated function's name is used as the
     budget label unless ``name`` is given.
+
+    Plain functions, coroutine functions, and (since v0.10.0) generator /
+    async-generator functions are all supported: for the generator forms the
+    budget stays bound while the body runs (across each iteration step), so a
+    streamed call made inside the body is still gated instead of silently
+    running outside the task scope.
     """
     resolved = ceiling_usd if ceiling_usd is not None else max_spend_usd
     if resolved is None:
@@ -394,6 +400,61 @@ def fuse(
 
     def decorator(func: F) -> F:
         task_name = name or getattr(func, "__name__", "task")
+
+        def _new_budget() -> Budget:
+            return Budget(
+                ceiling_usd=limit,
+                name=task_name,
+                ceiling_tokens=ceiling_tokens,
+                single_call_ceiling=single_call_ceiling,
+                on_unpriced=on_unpriced,
+                on_trip=on_trip,
+            )
+
+        if inspect.isasyncgenfunction(func):
+            # Async-generator path (v0.10.0
+            # fix-fuse-decorator-bypassed-for-generator-functions): a generator
+            # body starts only when the caller iterates, which is AFTER any
+            # `with task(...)` in a plain wrapper would have exited and reset the
+            # ContextVar — so the old sync path left current_budget() None inside
+            # the body and every streamed call ran ungated. Bind ONE budget per
+            # invocation and keep it bound only while a step of the body runs, so
+            # the body is gated and the binding is restored before each chunk is
+            # handed back to the caller (no leak between chunks).
+            @functools.wraps(func)
+            async def wrapper(*args: Any, **kwargs: Any) -> Any:  # noqa: F811
+                agen = func(*args, **kwargs)
+                budget = _new_budget()
+                while True:
+                    token = _ACTIVE_BUDGET.set(budget)
+                    try:
+                        chunk = await agen.__anext__()
+                    except StopAsyncIteration:
+                        return
+                    finally:
+                        _ACTIVE_BUDGET.reset(token)
+                    yield chunk
+
+            return wrapper  # type: ignore[return-value]
+
+        if inspect.isgeneratorfunction(func):
+            # Sync-generator path: same reasoning as the async variant above.
+            @functools.wraps(func)
+            def wrapper(*args: Any, **kwargs: Any) -> Any:  # noqa: F811
+                gen = func(*args, **kwargs)
+                budget = _new_budget()
+                while True:
+                    token = _ACTIVE_BUDGET.set(budget)
+                    try:
+                        chunk = next(gen)
+                    except StopIteration:
+                        return
+                    finally:
+                        _ACTIVE_BUDGET.reset(token)
+                    yield chunk
+
+            return wrapper  # type: ignore[return-value]
+
         if inspect.iscoroutinefunction(func):
             # Async path (v0.5.0 fix-async-decorator-bypasses-fuse): await the
             # coroutine INSIDE the with-task block so the per-task Budget stays

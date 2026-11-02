@@ -31,6 +31,7 @@ from typing import Any, Literal, Mapping, Sequence
 
 import litellm
 
+from agentfuse.budget import validate_on_unpriced
 from agentfuse.exceptions import UnpricedModelError
 
 logger = logging.getLogger("agentfuse.pricing")
@@ -150,7 +151,13 @@ def estimate_call(
       :data:`FALLBACK_USD_PER_TOKEN` (a deliberately conservative rate).
     * ``'warn-pass'`` — log a warning and return ``(0.0, token_bound)`` (the v0.1
       pass-through; the USD gate cannot block this call).
+
+    Any other value raises :class:`ValueError`: this branch used to be an implicit
+    catch-all, so a mistyped policy silently selected the USD-unbounded
+    ``warn-pass`` behaviour (v0.10.0
+    fix-unknown-on-unpriced-policy-silently-fails-open).
     """
+    policy = validate_on_unpriced(on_unpriced)
     n = max(1, int(n))
     prompt_tokens = count_prompt_tokens(model, messages)
     if max_tokens is not None and max_tokens > 0:
@@ -169,9 +176,9 @@ def estimate_call(
 
     prices = _model_prices(model)
     if prices is None:
-        if on_unpriced == "block":
+        if policy == "block":
             raise UnpricedModelError(model)
-        if on_unpriced == "fallback":
+        if policy == "fallback":
             logger.warning(
                 "model %r not found in litellm.model_cost; pricing %d tokens at the "
                 "conservative fallback rate ($%.2e/token) so the fuse still bounds it",
@@ -180,7 +187,7 @@ def estimate_call(
                 FALLBACK_USD_PER_TOKEN,
             )
             return float(token_bound * FALLBACK_USD_PER_TOKEN), token_bound
-        # warn-pass
+        # 'warn-pass' — the only policy left after validation.
         logger.warning(
             "model %r not found in litellm.model_cost; estimating $0.00 "
             "(on_unpriced='warn-pass' — the fuse cannot price this call and will "

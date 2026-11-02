@@ -13,7 +13,7 @@
 
 AgentFuse SDK places a per-task budget around wrapped LiteLLM calls, reserving estimated cost before delegation and settling it after usage is reported.
 
-v0.8.0 fixes USD settlement for unpriced models under fallback and ships the CLI demo inside the wheel. Fallback uses a conservative estimate; it does not replace the provider bill.
+v0.10.0 keeps the task budget bound while a `@fuse`-decorated generator or async-generator function runs, so streamed calls are gated instead of bypassing the fuse, and rejects a mistyped `on_unpriced` policy at configuration time instead of silently falling back to the USD-unbounded pass-through. Fallback uses a conservative estimate; it does not replace the provider bill.
 
 ## Why use it
 

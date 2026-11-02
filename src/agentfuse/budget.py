@@ -61,6 +61,30 @@ def _require_finite_positive(value: float, label: str) -> float:
     return f
 
 
+# The policy values ``on_unpriced`` accepts (see :func:`agentfuse.pricing.estimate_call`).
+# Defined next to the constructor that accepts the keyword so a mistyped policy is
+# rejected at configuration time instead of silently falling through to the
+# ``warn-pass`` pass-through, which cannot bound USD spend at all (v0.10.0
+# fix-unknown-on-unpriced-policy-silently-fails-open).
+ON_UNPRICED_POLICIES: tuple[str, ...] = ("block", "fallback", "warn-pass")
+
+
+def validate_on_unpriced(value: str) -> str:
+    """Return ``value`` if it is a known ``on_unpriced`` policy, otherwise raise.
+
+    ``on_unpriced`` decides whether an unpriced model fails closed (``'block'``,
+    the default), is priced at a conservative fallback rate (``'fallback'``), or
+    is sent ungated (``'warn-pass'``). Any other value used to reach the pricing
+    fall-through and silently select the weakest policy, so it is now rejected
+    wherever the policy enters the library.
+    """
+    if value not in ON_UNPRICED_POLICIES:
+        raise ValueError(
+            f"on_unpriced must be one of {ON_UNPRICED_POLICIES!r}, got {value!r}"
+        )
+    return value
+
+
 @dataclass(frozen=True)
 class BudgetSnapshot:
     """An immutable point-in-time view of a :class:`Budget`, for CLI/demo output."""
@@ -158,7 +182,7 @@ class Budget:
         self.name: str = name
         # Policy carried alongside the ledger so the gate (which only has the
         # active Budget in hand) can honour it when a model is unpriced.
-        self.on_unpriced: str = on_unpriced
+        self.on_unpriced: str = validate_on_unpriced(on_unpriced)
         # In-process trip hook (v0.4.0). Fail-soft: see _invoke_on_trip.
         self.on_trip: TripCallback | None = on_trip
 
