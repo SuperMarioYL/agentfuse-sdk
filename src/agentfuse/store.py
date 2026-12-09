@@ -140,13 +140,19 @@ def read_records(log_path: str | Path) -> list[TaskRecord]:
 
     Skips blank lines and any line that fails to parse, so a partially-written
     or hand-edited log never raises. Returns ``[]`` if the file does not exist.
+
+    The decode is lenient (``errors="replace"``): a log may contain a truncated
+    multi-byte sequence or bytes from another encoding (a crash mid-write, a
+    hand-edited file), and undecodable bytes must not abort the read — the
+    per-line parse guard below drops the damaged line and keeps every intact
+    record (v0.11.0 fix-status-log-crashes-on-undecodable-record).
     """
     path = Path(log_path).expanduser()
     if not path.exists():
         return []
     records: list[TaskRecord] = []
     try:
-        text = path.read_text(encoding="utf-8")
+        text = path.read_text(encoding="utf-8", errors="replace")
     except OSError as exc:
         logger.warning("could not read spend record %s: %s", path, exc)
         return []

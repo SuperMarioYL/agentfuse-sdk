@@ -8,17 +8,17 @@ every prior release bumped ``__version__``; the v0.6.0 tag did not). v0.7.0 bump
 both to ``0.7.0`` and added this guard; it is updated per release so the version
 stays honest and the two sources can never drift apart again.
 
-v0.10.0 extends the lockstep to the human-facing surfaces the v0.9.0 tag let
+v0.10.0 extended the lockstep to the human-facing surfaces the v0.9.0 tag let
 drift: both README locales still announced v0.8.0 as the newest release and only
 a separate site commit kept ``web/site.json`` in step. Those two surfaces now have
 durable guards here (they derive the expected release from ``pyproject.toml`` so
 they keep working across future bumps).
 
-* ``test_version_is_0_10_0`` is the red->green pin: it FAILS on a stale source
+* ``test_version_is_0_11_0`` is the red->green pin: it FAILS on a stale source
   and is updated per release.
 * ``test_version_matches_pyproject`` is the durable anti-drift guard: the package
   version must always equal the version declared in ``pyproject.toml``.
-* ``test_cli_version_reports_0_10_0`` pins the user-facing ``agentfuse --version``.
+* ``test_cli_version_reports_0_11_0`` pins the user-facing ``agentfuse --version``.
 * ``test_readmes_announce_shipped_release`` pins the release note in both locales.
 * ``test_site_content_version_matches_version`` pins ``web/site.json``.
 """
@@ -40,7 +40,7 @@ PYPROJECT = ROOT / "pyproject.toml"
 # The shipped release this source is tagged as. Bump together with
 # src/agentfuse/__init__.py and pyproject.toml on every release (the v0.6.0
 # release forgot this bump — this pin makes a forgotten bump fail CI).
-SHIPPED_VERSION = "0.10.0"
+SHIPPED_VERSION = "0.11.0"
 
 VERSION_RE = re.compile(r"v(\d+\.\d+\.\d+)")
 
@@ -56,7 +56,7 @@ def _version_key(v: str) -> tuple[int, int, int]:
     return tuple(int(part) for part in v.split("."))  # type: ignore[return-value]
 
 
-def test_version_is_0_10_0():
+def test_version_is_0_11_0():
     """Pin ``agentfuse.__version__`` to the shipped release (red on a stale source)."""
     assert agentfuse.__version__ == SHIPPED_VERSION, (
         f"agentfuse.__version__ is {agentfuse.__version__!r}, expected "
@@ -82,7 +82,7 @@ def test_version_matches_pyproject():
     )
 
 
-def test_cli_version_reports_0_10_0():
+def test_cli_version_reports_0_11_0():
     """``agentfuse --version`` must report the shipped release (cli.py wires it
     to ``__version__`` via ``click.version_option``)."""
     result = CliRunner().invoke(main, ["--version"])
@@ -119,7 +119,7 @@ def test_readmes_announce_shipped_release():
 def test_site_content_version_matches_version():
     """``web/site.json`` content_version must track the package version.
 
-    This repo uses the v-prefixed style (``"v0.10.0"``); the site source is the
+    This repo uses the v-prefixed style (``"v0.11.0"``); the site source is the
     only file that needs the bump (generated HTML/JS copies are derived).
     """
     data = json.loads((ROOT / "web" / "site.json").read_text(encoding="utf-8"))

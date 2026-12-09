@@ -13,7 +13,7 @@
 
 AgentFuse SDK places a per-task budget around wrapped LiteLLM calls, reserving estimated cost before delegation and settling it after usage is reported.
 
-v0.10.0 keeps the task budget bound while a `@fuse`-decorated generator or async-generator function runs, so streamed calls are gated instead of bypassing the fuse, and rejects a mistyped `on_unpriced` policy at configuration time instead of silently falling back to the USD-unbounded pass-through. Fallback uses a conservative estimate; it does not replace the provider bill.
+v0.11.0 fixes four accounting defects: the pre-call estimate now counts the `tools` schema payload (a tools-using call could previously be admitted on a 9-token estimate and commit 2.7x the ceiling), an abandoned metered stream now closes the wrapped provider stream as well as settling the ledger, a trip caused by an in-flight reservation now names that reservation instead of claiming the next call alone would cross the ceiling, and `agentfuse status --log` no longer crashes on a log containing a non-UTF-8 byte. Fallback uses a conservative estimate; it does not replace the provider bill.
 
 ## Why use it
 

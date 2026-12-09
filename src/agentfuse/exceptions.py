@@ -57,6 +57,12 @@ class BudgetExceeded(AgentFuseError):
             per-call hard cap).
         spent_tokens / ceiling_tokens / would_spend_tokens: Token-ledger context,
             populated when ``limit_kind == 'tokens'``.
+        pending_usd / pending_tokens: Spend reserved by in-flight calls at the
+            moment of the trip. The gate admits only when
+            ``spent + pending + next estimate`` stays within the ceiling, so a
+            trip can be caused by the in-flight reserve rather than by the next
+            call; the message names it so the reported arithmetic holds
+            (v0.11.0 fix-trip-verdict-omits-inflight-reservation).
     """
 
     def __init__(
@@ -70,6 +76,8 @@ class BudgetExceeded(AgentFuseError):
         spent_tokens: int | None = None,
         ceiling_tokens: int | None = None,
         would_spend_tokens: int | None = None,
+        pending_usd: float = 0.0,
+        pending_tokens: int = 0,
     ) -> None:
         self.spent: float = spent
         self.ceiling: float = ceiling
@@ -78,7 +86,15 @@ class BudgetExceeded(AgentFuseError):
         self.spent_tokens = spent_tokens
         self.ceiling_tokens = ceiling_tokens
         self.would_spend_tokens = would_spend_tokens
+        self.pending_usd: float = pending_usd
+        self.pending_tokens: int = pending_tokens
         super().__init__(message or self._default_message())
+
+    def _inflight_usd(self) -> str:
+        """The "plus $X reserved by in-flight calls" clause, or ``""``."""
+        if self.pending_usd <= 0:
+            return ""
+        return f" (${self.pending_usd:.2f} of it reserved by in-flight calls)"
 
     def _default_message(self) -> str:
         if self.limit_kind == "single_call":
@@ -91,13 +107,20 @@ class BudgetExceeded(AgentFuseError):
             spent_t = self.spent_tokens or 0
             ceiling_t = self.ceiling_tokens or 0
             would_t = self.would_spend_tokens or 0
+            pending_t = self.pending_tokens or 0
+            inflight = (
+                f" ({pending_t:,} of them reserved by in-flight calls)"
+                if pending_t > 0
+                else ""
+            )
             return (
-                f"FUSE TRIPPED - task halted at {spent_t:,} / {ceiling_t:,} tokens "
-                f"(next call est. +{would_t:,} tokens would cross it; call not sent)"
+                f"FUSE TRIPPED - task halted at {spent_t:,} / {ceiling_t:,} tokens"
+                f"{inflight} (next call est. +{would_t:,} tokens would cross it; "
+                f"call not sent)"
             )
         return (
             f"FUSE TRIPPED - task halted at ${self.spent:.2f} / "
-            f"${self.ceiling:.2f} ceiling "
+            f"${self.ceiling:.2f} ceiling{self._inflight_usd()} "
             f"(next call est. +${self.would_spend:.2f} would cross it; "
             f"call not sent)"
         )

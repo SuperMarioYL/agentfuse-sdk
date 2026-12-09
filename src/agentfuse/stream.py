@@ -29,7 +29,11 @@ This module closes that hole. It wraps the streamed object so AgentFuse:
    the abandoned (already-billed) call committed nothing. Settlement now lives
    in a small wrapper class and runs on exhaustion, on a provider error,
    on explicit ``close()`` / ``aclose()``, and in ``__del__`` — i.e. as soon as
-   the caller drops the stream, GC or not.
+   the caller drops the stream, GC or not. Those explicit-close and drop paths
+   also forward ``close()`` / ``aclose()`` to the wrapped provider stream, so
+   abandoning a gated stream releases its HTTP response instead of only settling
+   the ledger (v0.11.0
+   ``fix-abandoned-metered-stream-never-closes-provider-stream``).
 
 This is pure execution-time metering — no dashboard, no visualization, no
 monitoring service. It only keeps the existing per-task ledger honest for the
@@ -186,6 +190,7 @@ class _MeteredStreamBase:
         self._reservation = reservation
         self._holder: dict[str, Any] = {}
         self._settled = False
+        self._source_closed = False
 
     def _settle(self) -> None:
         """Commit the call's spend and release the reservation, exactly once."""
@@ -200,11 +205,37 @@ class _MeteredStreamBase:
             self._reservation,
         )
 
+    def _close_source(self) -> None:
+        """Best-effort close of the wrapped provider stream (sync close hook).
+
+        Settling the ledger is not the same as releasing the resource: an
+        abandoned LiteLLM stream keeps its HTTP response (and connection) open
+        until GC unless ``close()`` is forwarded to it. The source may have no
+        close hook at all (a list iterator, an already-exhausted generator), so
+        this is a no-op in that case, and it never raises — closing must not
+        mask the caller's own exception (v0.11.0
+        fix-abandoned-metered-stream-never-closes-provider-stream).
+        """
+        if self._source_closed:
+            return
+        self._source_closed = True
+        close = getattr(self._iterator, "close", None)
+        if not callable(close):
+            return
+        try:
+            close()
+        except Exception:  # noqa: BLE001 - a close failure must not surface here
+            logger.debug("error closing the wrapped stream", exc_info=True)
+
     def __del__(self) -> None:
         # Last-resort settlement for an abandoned stream (never iterated, or
         # dropped mid-iteration). Never raise from __del__.
         try:
             self._settle()
+        except Exception:  # noqa: BLE001 - __del__ must not raise
+            pass
+        try:
+            self._close_source()
         except Exception:  # noqa: BLE001 - __del__ must not raise
             pass
 
@@ -231,8 +262,9 @@ class _MeteredSyncStream(_MeteredStreamBase):
         return chunk
 
     def close(self) -> None:
-        """Settle early (e.g. the caller is abandoning the stream)."""
+        """Settle early and close the wrapped provider stream (caller is abandoning)."""
         self._settle()
+        self._close_source()
 
 
 class _MeteredAsyncStream(_MeteredStreamBase):
@@ -256,8 +288,24 @@ class _MeteredAsyncStream(_MeteredStreamBase):
         return chunk
 
     async def aclose(self) -> None:
-        """Settle early (e.g. the caller is abandoning the stream)."""
+        """Settle early and close the wrapped provider stream (caller is abandoning).
+
+        Prefers the source's ``aclose()`` (LiteLLM's async stream has one), falling
+        back to a sync ``close()`` when only that exists. Same idempotency and
+        never-raise guarantees as the sync variant.
+        """
         self._settle()
+        aclose = getattr(self._iterator, "aclose", None)
+        if not callable(aclose):
+            self._close_source()
+            return
+        if self._source_closed:
+            return
+        self._source_closed = True
+        try:
+            await aclose()
+        except Exception:  # noqa: BLE001 - a close failure must not surface here
+            logger.debug("error closing the wrapped async stream", exc_info=True)
 
 
 def meter_sync_stream(

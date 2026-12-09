@@ -271,7 +271,15 @@ class Budget:
     def _build_exceeded(
         self, reason: str, estimated_usd: float, estimated_tokens: int
     ) -> BudgetExceeded:
-        """Construct the :class:`BudgetExceeded` for a tripped ceiling. Caller holds the lock."""
+        """Construct the :class:`BudgetExceeded` for a tripped ceiling. Caller holds the lock.
+
+        The in-flight reserve (``_pending_*``) is carried on the exception because
+        the trip condition includes it (see :meth:`_tripped_reason`): a trip can be
+        caused by a concurrent call's reservation rather than by the next call's
+        estimate, and the operator-facing message must name the quantity that
+        actually crossed the ceiling (v0.11.0
+        fix-trip-verdict-omits-inflight-reservation).
+        """
         if reason == "single_call":
             return BudgetExceeded(
                 spent=self._spent_usd,
@@ -288,12 +296,16 @@ class Budget:
                 spent_tokens=self._spent_tokens,
                 ceiling_tokens=self.ceiling_tokens,
                 would_spend_tokens=estimated_tokens,
+                pending_usd=self._pending_usd,
+                pending_tokens=self._pending_tokens,
             )
         return BudgetExceeded(
             spent=self._spent_usd,
             ceiling=self.ceiling_usd,
             would_spend=estimated_usd,
             limit_kind="usd",
+            pending_usd=self._pending_usd,
+            pending_tokens=self._pending_tokens,
         )
 
     def _invoke_on_trip(self, err: BudgetExceeded) -> None:

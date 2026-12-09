@@ -63,7 +63,10 @@ def _print_trip_banner(err: BudgetExceeded) -> None:
 
     Composed from the exception's structured fields (not its message, which would
     duplicate the "FUSE TRIPPED" text) so the emoji-led banner reads cleanly. The
-    body varies by which ceiling tripped (cumulative USD, token, or per-call cap).
+    body varies by which ceiling tripped (cumulative USD, token, or per-call cap)
+    and names the in-flight reserve when one exists, because the trip condition
+    includes it: the next call's estimate alone may be well inside the ceiling
+    (v0.11.0 fix-trip-verdict-omits-inflight-reservation).
     """
     if err.limit_kind == "single_call":
         body = (
@@ -74,13 +77,24 @@ def _print_trip_banner(err: BudgetExceeded) -> None:
         spent_t = err.spent_tokens or 0
         ceiling_t = err.ceiling_tokens or 0
         would_t = err.would_spend_tokens or 0
+        pending_t = err.pending_tokens or 0
+        inflight = (
+            f" ({pending_t:,} of them reserved by in-flight calls)"
+            if pending_t > 0
+            else ""
+        )
         body = (
-            f"task halted at {spent_t:,} / {ceiling_t:,} tokens "
+            f"task halted at {spent_t:,} / {ceiling_t:,} tokens{inflight} "
             f"(next call est. +{would_t:,} tokens would cross it; call not sent)"
         )
     else:
+        inflight = (
+            f" (${err.pending_usd:.2f} of it reserved by in-flight calls)"
+            if err.pending_usd > 0
+            else ""
+        )
         body = (
-            f"task halted at ${err.spent:.2f} / ${err.ceiling:.2f} ceiling "
+            f"task halted at ${err.spent:.2f} / ${err.ceiling:.2f} ceiling{inflight} "
             f"(next call est. +${err.would_spend:.2f} would cross it; call not sent)"
         )
     print(f"\n{TRIP_BANNER} — {body}", file=sys.stderr, flush=True)
@@ -92,6 +106,7 @@ def gate(
     *,
     max_tokens: int | None = None,
     n: int = 1,
+    tools: Sequence[Mapping[str, Any]] | None = None,
     budget: Budget | None = None,
 ) -> float:
     """Pre-call admission check for one LLM call. Raise before any spend.
@@ -104,7 +119,9 @@ def gate(
     is delegated to ``litellm``, so the over-budget call is never sent.
 
     ``n`` (the OpenAI/litellm choices parameter) multiplies the completion half
-    of the estimate so the bound stays a true upper bound for n>1 calls.
+    of the estimate so the bound stays a true upper bound for n>1 calls;
+    ``tools`` (the call's tool schemas) is counted as part of the prompt, since
+    LiteLLM serialises it into the billed prompt.
 
     Returns the estimated upper-bound cost (USD) when the call is allowed, so the
     caller can log it. Returns ``0.0`` and gates nothing when there is no active
@@ -120,6 +137,7 @@ def gate(
         messages,
         max_tokens=max_tokens,
         n=n,
+        tools=tools,
         on_unpriced=getattr(active, "on_unpriced", "block"),
     )
     try:
@@ -137,6 +155,7 @@ def gate_with_reservation(
     *,
     max_tokens: int | None = None,
     n: int = 1,
+    tools: Sequence[Mapping[str, Any]] | None = None,
     budget: Budget | None = None,
 ) -> tuple[float, Reservation | None]:
     """Pre-call admission + reservation (the v0.5.0 race-free gate).
@@ -172,6 +191,7 @@ def gate_with_reservation(
         messages,
         max_tokens=max_tokens,
         n=n,
+        tools=tools,
         on_unpriced=getattr(active, "on_unpriced", "block"),
     )
     try:

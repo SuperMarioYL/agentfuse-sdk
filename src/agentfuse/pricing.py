@@ -26,6 +26,7 @@ Callers can opt into ``'fallback'`` (price at a conservative per-token rate) or
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any, Literal, Mapping, Sequence
 
@@ -95,20 +96,39 @@ def _model_max_output_tokens(model: str) -> int | None:
     return n if n > 0 else None
 
 
-def count_prompt_tokens(model: str, messages: Sequence[Mapping[str, Any]]) -> int:
-    """Count prompt tokens for ``messages`` under ``model``.
+def count_prompt_tokens(
+    model: str,
+    messages: Sequence[Mapping[str, Any]],
+    tools: Sequence[Mapping[str, Any]] | None = None,
+) -> int:
+    """Count prompt tokens for ``messages`` (and ``tools``) under ``model``.
+
+    ``tools`` is the call's tool/function schema payload. LiteLLM serialises it
+    into the prompt, so it is part of the billed prompt and must be counted or
+    the "upper bound" is not a bound at all — a large schema payload can dwarf
+    the messages (v0.11.0 fix-precall-estimate-ignores-tools-payload).
 
     Prefers ``litellm.token_counter`` (provider-aware via LiteLLM's normalization);
     falls back to a tiktoken ``cl100k_base`` encode of the concatenated message
-    text, and finally to a crude character heuristic so this never raises.
+    text plus the serialized tools, and finally to a crude character heuristic so
+    this never raises.
     """
     msg_list = [dict(m) for m in messages]
+    tool_list = [dict(t) for t in tools] if tools else None
     try:
-        return int(litellm.token_counter(model=model, messages=msg_list))
+        return int(
+            litellm.token_counter(
+                model=model, messages=msg_list, tools=tool_list or None
+            )
+        )
     except Exception as exc:  # noqa: BLE001 - never let counting crash the gate
         logger.debug("litellm.token_counter failed for %s: %s; using tiktoken", model, exc)
 
     text = " ".join(str(m.get("content", "")) for m in msg_list)
+    if tool_list:
+        # Keep the tiktoken/char fallback an upper bound too: the schemas ship
+        # in the prompt even though litellm's counter could not price them.
+        text = f"{text} {json.dumps(tool_list, ensure_ascii=False)}"
     try:
         import tiktoken
 
@@ -129,11 +149,13 @@ def estimate_call(
     max_tokens: int | None = None,
     *,
     n: int = 1,
+    tools: Sequence[Mapping[str, Any]] | None = None,
     on_unpriced: OnUnpriced = DEFAULT_ON_UNPRICED,
 ) -> tuple[float, int]:
     """Estimate ``(usd_upper_bound, token_upper_bound)`` for one call, pre-send.
 
-    The token bound is ``prompt_tokens`` plus a worst-case completion of
+    The token bound is ``prompt_tokens`` (messages **and** the ``tools`` schema
+    payload — both are part of the billed prompt) plus a worst-case completion of
     ``max_tokens`` (or :data:`DEFAULT_MAX_COMPLETION_TOKENS`) **per choice** —
     ``n`` (the OpenAI/litellm choices parameter) multiplies the completion half,
     since ``max_tokens`` applies per choice and an ``n``-choice call bills up to
@@ -141,6 +163,12 @@ def estimate_call(
     ``fix-precall-estimate-ignores-n-choices``; ``n`` floors at 1 and the
     n=1 / omitted-n estimate is bit-identical to v0.8.0). The USD bound
     prices both halves from ``litellm.model_cost``.
+
+    ``tools`` was ignored before v0.11.0
+    (``fix-precall-estimate-ignores-tools-payload``): a tools-using call was
+    priced on its messages alone, so a large schema payload could make the
+    "upper bound" smaller than the real prompt and admit a call that commits
+    past the ceiling.
 
     When ``model`` is not in ``litellm.model_cost`` the behaviour is governed by
     ``on_unpriced``:
@@ -159,7 +187,7 @@ def estimate_call(
     """
     policy = validate_on_unpriced(on_unpriced)
     n = max(1, int(n))
-    prompt_tokens = count_prompt_tokens(model, messages)
+    prompt_tokens = count_prompt_tokens(model, messages, tools)
     if max_tokens is not None and max_tokens > 0:
         # Caller explicitly capped completion length — honour it (per choice).
         completion_tokens = int(max_tokens)
@@ -207,16 +235,18 @@ def estimate_prompt_cost(
     max_tokens: int | None = None,
     *,
     n: int = 1,
+    tools: Sequence[Mapping[str, Any]] | None = None,
     on_unpriced: OnUnpriced = DEFAULT_ON_UNPRICED,
 ) -> float:
     """Estimate an **upper bound** on the USD cost of one call, before sending it.
 
     Thin wrapper over :func:`estimate_call` returning only the USD bound. See
     :func:`estimate_call` for the ``on_unpriced`` policy on models missing from
-    ``litellm.model_cost`` and the ``n`` (choices) factor on the completion half.
+    ``litellm.model_cost``, the ``n`` (choices) factor on the completion half, and
+    the ``tools`` schema payload counted as part of the prompt.
     """
     usd, _tokens = estimate_call(
-        model, messages, max_tokens, n=n, on_unpriced=on_unpriced
+        model, messages, max_tokens, n=n, tools=tools, on_unpriced=on_unpriced
     )
     return usd
 

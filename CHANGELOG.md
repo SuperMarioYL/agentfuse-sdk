@@ -7,6 +7,66 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-10
+
+Four reproduced fixes on the accounting path itself: the pre-call estimate read
+the wrong prompt, an abandoned stream released the ledger but not the provider
+connection, the trip verdict omitted the in-flight reservation that caused it,
+and `agentfuse status --log` crashed on a log containing a non-UTF-8 byte. No
+new features and no API removals; pinned by `tests/test_v011_fixes.py`,
+`tests/test_version.py` and `tests/test_changelog.py`.
+
+### Fixed
+
+- **The pre-call estimate counts the `tools` schema payload** (`agentfuse.pricing`,
+  `agentfuse.fuse`, `agentfuse.wrap`). `count_prompt_tokens` called
+  `litellm.token_counter(model=..., messages=...)` without `tools`, and
+  `wrap._extract_call_args` dropped the payload entirely, so a tools-using call
+  was priced on its messages alone while LiteLLM serialised the schemas into the
+  billed prompt. Reproduced on v0.10.0 with a ~4 KB two-tool payload and
+  `max_tokens=1`: the counted prompt was 8 tokens where
+  `litellm.token_counter(..., tools=...)` measured 1044, `estimate_call` returned
+  a 9-token / $0.000030 bound, and one admitted call committed $0.002710 against
+  a $0.001 ceiling — a single call 2.7x over budget with no trip (the fuse only
+  gates the next call). The tools payload is now passed from the call kwargs
+  through `gate` / `gate_with_reservation` into
+  `estimate_call` / `count_prompt_tokens` (and into the tiktoken/char fallback so
+  the bound stays honest when LiteLLM counting fails). Calls without `tools`
+  keep a bit-identical estimate.
+- **An abandoned metered stream closes the wrapped provider stream**
+  (`agentfuse.stream`). `_MeteredSyncStream.close`, `_MeteredAsyncStream.aclose`
+  and `__del__` settled the ledger but never closed the wrapped iterator, so a
+  caller who broke out of a gated stream held the LiteLLM HTTP response open
+  until GC while the spend was already booked (LiteLLM's stream type does expose
+  `close()` / `aclose()`). Reproduced on v0.10.0 with a stream that counts close
+  calls: `meter_sync_stream(...).close()` left the counter at 0 while
+  `budget.spent` advanced. The wrappers now forward `close()` / `aclose()` to the
+  source exactly once (idempotent, never raises) on explicit close and on drop;
+  sources without a close hook (list iterators, exhausted generators) are
+  unaffected.
+- **The trip verdict reports the in-flight reservation that caused the trip**
+  (`agentfuse.budget`, `agentfuse.exceptions`, `agentfuse.fuse`). The gate trips
+  on `spent + pending + estimate`, but `BudgetExceeded` carried only `spent`,
+  `ceiling` and `would_spend`, so both the message and the stderr banner claimed
+  "task halted at $0.00 / $1.00 ceiling (next call est. +$0.20 would cross it)"
+  for a trip actually caused by a $0.90 in-flight reservation — an arithmetic
+  that does not cross, with the real cause unmentioned. Reproduced on v0.10.0:
+  `Budget(1.0)` → `reserve(0.90)` → `check(0.20)` prints that banner. The
+  exception now carries `pending_usd` / `pending_tokens` (keyword-only, default
+  0) and both renderers name the in-flight reserve when it is non-zero, so the
+  reported invariant (`spent + pending + would_spend > ceiling`) is true. Trips
+  with no pending work keep the previous wording.
+- **`agentfuse status --log` survives a log with undecodable bytes**
+  (`agentfuse.store`). `read_records` documented that a partially-written or
+  hand-edited log never raises, but `path.read_text(encoding="utf-8")` sat in a
+  `try` that caught only `OSError`; a single non-UTF-8 byte (a crash mid-write, a
+  foreign encoding) raised `UnicodeDecodeError` out of the reader and out of
+  `_status_from_log`, so `agentfuse status --log <path>` died with a traceback
+  instead of summarising the records it could read. Reproduced on v0.10.0 with
+  one valid record plus a garbled line. The read now decodes leniently
+  (`errors="replace"`), so the existing per-line parse guard drops the damaged
+  line and keeps every intact record.
+
 ## [0.10.0] - 2026-11-03
 
 Four reproduced fixes: two silent bypasses on the enforcement path (one reachable
@@ -417,7 +477,8 @@ the money is never spent.
   `spent` / `ceiling` / `would_spend` fields.
 - 30 tests (`test_budget` ×16, `test_fuse` ×14); CI on Python 3.11 / 3.12.
 
-[Unreleased]: https://github.com/SuperMarioYL/agentfuse-sdk/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/SuperMarioYL/agentfuse-sdk/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/SuperMarioYL/agentfuse-sdk/releases/tag/v0.11.0
 [0.10.0]: https://github.com/SuperMarioYL/agentfuse-sdk/releases/tag/v0.10.0
 [0.9.0]: https://github.com/SuperMarioYL/agentfuse-sdk/releases/tag/v0.9.0
 [0.8.0]: https://github.com/SuperMarioYL/agentfuse-sdk/releases/tag/v0.8.0
