@@ -207,8 +207,8 @@
           "zh": "配置"
         },
         "body": {
-          "en": "Use agentfuse.install() to wrap LiteLLM’s completion functions, then run calls inside Fuse(max_spend_usd=...). Direct agentfuse.completion is another entrypoint. Set completion limits and choose on_unpriced deliberately; block is the default, while warn-pass bypasses meaningful price enforcement for unknown models.",
-          "zh": "使用 agentfuse.install() 包装 LiteLLM completion 函数，再在 Fuse(max_spend_usd=...) 中运行；也可直接调用 agentfuse.completion。应设置生成上限并明确选择 on_unpriced；默认 block，而 warn-pass 会让未知模型绕过有效费用约束。"
+          "en": "Use agentfuse.install() to wrap LiteLLM’s completion functions, then run calls inside Fuse(max_spend_usd=...). Direct agentfuse.completion is another entrypoint. The pre-call estimate counts the prompt messages and the tools schema payload you pass, so a function-calling prompt is reserved at its real size. Set completion limits and choose on_unpriced deliberately; block is the default, while warn-pass bypasses meaningful price enforcement for unknown models.",
+          "zh": "使用 agentfuse.install() 包装 LiteLLM completion 函数，再在 Fuse(max_spend_usd=...) 中运行；也可直接调用 agentfuse.completion。调用前估算会计入消息与你传入的 tools schema，因此函数调用提示按真实规模预留。应设置生成上限并明确选择 on_unpriced；默认 block，而 warn-pass 会让未知模型绕过有效费用约束。"
         }
       },
       {
